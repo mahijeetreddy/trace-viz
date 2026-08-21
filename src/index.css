@@ -1,0 +1,62 @@
+@import 'tailwindcss';
+
+/**
+ * Near-monochrome by design. The four semantic colors below are meant to be the
+ * only saturated pixels on screen — when everything else is gray, the eye goes
+ * exactly where it should. Adding a fifth accent devalues the other four.
+ */
+@theme {
+  --font-mono: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+
+  --color-surface: #0d0f12; /* page */
+  --color-panel: #14171c; /* raised panel */
+  --color-hairline: #232830; /* the only border you get */
+  --color-ink: #d6dae1; /* primary text */
+  --color-muted: #6b7280; /* labels, inactive */
+
+  --color-read: #a78bfa; /* violet — being read/compared */
+  --color-write: #2dd4bf; /* teal   — just written/swapped */
+  --color-mark: #f59e0b; /* amber  — pointer markers */
+  --color-band: #a78bfa26; /* translucent violet — window range */
+
+  --anim-step: 120ms;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  /* Without this, every number that updates during playback jitters
+     horizontally as digit widths change. */
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+.transport-btn {
+  color: var(--color-muted);
+  padding: 0 0.25rem;
+  transition: color 120ms;
+}
+.transport-btn:hover {
+  color: var(--color-ink);
+}
+
+/* Respect the OS setting: no transitions, and no auto-play on load. */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
