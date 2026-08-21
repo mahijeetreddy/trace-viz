@@ -5,4 +5,5 @@ playwright-report/
 test-results/
 *.local
 .DS_Store
-CLAUDE.md
+__pycache__/
+*.pyc

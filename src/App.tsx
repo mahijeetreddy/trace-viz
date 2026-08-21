@@ -9,6 +9,8 @@ import { Transport } from './ui/Transport';
 import { ErrorPanel } from './ui/ErrorPanel';
 import { VarsPanel } from './views/VarsPanel';
 import { StdoutPanel } from './views/StdoutPanel';
+import { ViewRouter } from './views/ViewRouter';
+import { inferViews, parseDirectives, viewsForFrame, type InferResult } from './infer';
 
 const DEFAULT_SOURCE = `def two_sum(nums, target):
     seen = {}
@@ -30,6 +32,7 @@ export default function App() {
   const [phase, setPhase] = useState<Phase | null>(null);
   const [source, setSource] = useState(DEFAULT_SOURCE);
   const [editing, setEditing] = useState(true);
+  const [inferred, setInferred] = useState<InferResult | null>(null);
   const codePane = useRef<CodePaneHandle | null>(null);
 
   const trace = useTrace((s) => s.trace);
@@ -81,13 +84,23 @@ export default function App() {
     if (!runner.current || runState === 'running') return;
     setRunState('running');
     setEditing(false);
+    setInferred(null);
     const prepared = prepareSource(source);
+    // ignore-lines directives are a tracer-side lever: they must be known
+    // before this run starts, not after — reading them off the trace we're
+    // about to produce would be a chicken-and-egg problem.
+    const ignoreLines = parseDirectives(source)
+      .directives.filter((d): d is Extract<typeof d, { kind: 'ignore-lines' }> => d.kind === 'ignore-lines')
+      .map((d): [number, number] => [d.from, d.to]);
     try {
       const t = await runner.current.run(prepared.runnable, {
         userLineCount: prepared.userLineCount,
+        ignoreLines,
       });
       load(t);
       codePane.current?.setLine(t.frames[0]?.line ?? 0);
+      const r = useTrace.getState().reader;
+      if (r) setInferred(inferViews(t, r));
     } catch (e) {
       const msg =
         e instanceof TimeoutError
@@ -101,8 +114,15 @@ export default function App() {
 
   function handleEdit() {
     setEditing(true);
+    setInferred(null);
     useTrace.getState().clear();
   }
+
+  const activeFn = frame?.stack[frame.stack.length - 1]?.fn ?? null;
+  const stageSpecs = useMemo(
+    () => (inferred && activeFn ? viewsForFrame(inferred.views, activeFn) : []),
+    [inferred, activeFn],
+  );
 
   const displaySource = trace?.source ?? source;
   const userLineCount = trace?.meta.userLineCount ?? displaySource.split('\n').length;
@@ -121,7 +141,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[1.1fr_0.75fr]">
+      <main className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[1fr_0.9fr_0.7fr]">
         <section className="flex min-h-0 flex-col border-hairline md:border-r">
           <div className="flex items-center gap-2 border-b border-hairline px-3 py-1.5">
             <span className="text-muted">source</span>
@@ -181,9 +201,35 @@ export default function App() {
           )}
         </section>
 
+        <section className="flex min-h-0 flex-col border-hairline md:border-r">
+          <div className="border-b border-hairline px-3 py-1.5 text-muted">stage</div>
+          {inferred?.warnings.length ? (
+            <div className="border-b border-hairline px-3 py-2 text-mark">
+              {inferred.warnings.map((w) => (
+                <div key={w.line}>
+                  line {w.line}: {w.message}
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {frame && reader && activeFn ? (
+            <ViewRouter
+              specs={stageSpecs}
+              fn={activeFn}
+              frame={frame}
+              prevFrame={prevFrame}
+              reader={reader}
+            />
+          ) : (
+            <div className="flex h-full items-center justify-center text-muted">
+              {editing ? 'run to see shaped views here' : 'no frame'}
+            </div>
+          )}
+        </section>
+
         <section className="flex min-h-0 flex-col">
           {frame && reader ? (
-            <VarsPanel frame={frame} prevFrame={prevFrame} reader={reader} />
+            <VarsPanel frame={frame} prevFrame={prevFrame} reader={reader} only={inferred?.only} />
           ) : (
             <div className="flex h-full items-center justify-center text-muted">
               {editing ? 'paste a solution and hit run' : 'no frame'}

@@ -83,17 +83,24 @@ export function VarsPanel({
   frame,
   prevFrame,
   reader,
+  only,
 }: {
   frame: Frame;
   prevFrame: Frame | null;
   reader: FrameReader;
+  /** From a `# viz: only ...` directive — restricts displayed locals to this
+   *  list. Empty/undefined means no restriction. */
+  only?: string[];
 }) {
   const top = frame.stack[frame.stack.length - 1];
+  const allow = only && only.length > 0 ? new Set(only) : null;
 
   const rows = useMemo(() => {
     if (!top) return [];
     const prevLocals = prevFrame?.stack.find((e) => e.callId === top.callId)?.locals;
-    return Object.entries(top.locals).map(([name, v]) => {
+    return Object.entries(top.locals)
+      .filter(([name]) => !allow || allow.has(name))
+      .map(([name, v]) => {
       const text = formatValue(frame, reader, v);
       const prevText = prevLocals?.[name]
         ? formatValue(prevFrame!, reader, prevLocals[name])
