@@ -152,3 +152,53 @@ export const WINDOW_NAME_PAIRS: [string, string][] = [
   ['start', 'end'],
   ['i', 'j'],
 ];
+
+export interface GridObj {
+  rows: SeqObj[];
+  rowCount: number;
+  /** Uniform inner length — the array-of-arrays only qualifies as a grid if
+   *  every row agrees, so this is a single number, not per-row. */
+  colCount: number;
+}
+
+/**
+ * A list of lists with uniform inner length, both dimensions >= 1. Each row
+ * is validated with `arrayLikeObj`, so the same purity/no-length-floor rules
+ * apply — a DP table's rows are `list`s of primitives the same way a plain
+ * array is. Refs only, no string special-case: unlike `s as array`, "a string
+ * as a grid" isn't a pattern that comes up.
+ */
+export function gridLikeObj(frame: Frame, reader: FrameReader, v: Value): GridObj | null {
+  if (!isRef(v)) return null;
+  const outer = reader.deref(frame, v);
+  if (!outer || (outer.k !== 'list' && outer.k !== 'tuple') || outer.items.length === 0) {
+    return null;
+  }
+
+  const rows: SeqObj[] = [];
+  let colCount = -1;
+  for (const item of outer.items) {
+    const row = arrayLikeObj(frame, reader, item);
+    // A row of length 0 is structurally fine (an empty DP row is common at a
+    // boundary) but can't anchor colCount — skip it for the uniformity check
+    // rather than rejecting the whole grid over one boundary row.
+    if (!row) return null;
+    if (row.items.length > 0) {
+      if (colCount === -1) colCount = row.items.length;
+      else if (colCount !== row.items.length) return null;
+    }
+    rows.push(row);
+  }
+  if (colCount === -1) return null; // every row was empty
+
+  return { rows, rowCount: rows.length, colCount };
+}
+
+/** Names that boost grid confidence when they appear as a substring of the
+ *  variable name — dp/memo/table/grid/board/matrix are the DSA-idiom set from
+ *  PLAN §5. Checked case-insensitively against the whole name, not tokenized,
+ *  so `dp`, `dp_table`, and `memo2` all match. */
+export const GRID_NAME_HINTS = ['dp', 'memo', 'table', 'grid', 'board', 'matrix'];
+
+export const ROW_NAMES = new Set(['i', 'r', 'row']);
+export const COL_NAMES = new Set(['j', 'c', 'col']);

@@ -387,6 +387,69 @@ def test_payload_budget():
           f"{platform_version()} — Pyodide is ~3-5x slower, so budget on ~{dt * 4:.1f}s")
 
 
+def test_very_large_trace():
+    print("\nSCALE (M6): 200,000-frame trace stays fast and small")
+
+    # Same shape as the M1 budget test (a mutating array in scope the whole
+    # time — the worst case for delta encoding, per that test's own numbers),
+    # scaled up ~20x to reach the M6 acceptance figure: "a 200,000-frame
+    # trace loads and scrubs smoothly."
+    src = (
+        "nums = list(range(1000))\n"
+        "total = 0\n"
+        "for _ in range(80):\n"
+        "    lo, hi = 0, len(nums) - 1\n"
+        "    while lo < hi:\n"
+        "        total += nums[lo] + nums[hi]\n"
+        "        nums[lo] = nums[lo] + 1\n"
+        "        lo += 1\n"
+        "        hi -= 1\n"
+    )
+    import time as _t
+
+    t0 = _t.time()
+    # max_seconds explicit and generous: this test's own purpose is to check
+    # frame-count/payload scaling against the FRAME cap, not to also
+    # incidentally test the wall-clock cap. The default (10s) was always
+    # marginal for 200k frames (the original measurement was 10.64s) — under
+    # any machine load beyond that, the run gets cut short by wall-clock
+    # instead of by max_frames, which looks like a scaling regression but
+    # isn't one. The wall-clock cap itself is exercised separately by
+    # test_trace_limit_escapes().
+    raw = run_traced(src, max_frames=200000, max_seconds=120)
+    dt = _t.time() - t0
+    t = json.loads(raw)
+    mb = len(raw) / 1e6
+    n = len(t["frames"])
+    check("200,000 frames were actually reached", n >= 200000, f"got {n}")
+    # 20x the frames of the 10k test at ~5.3MB measured there scales linearly
+    # under delta encoding (each frame's payload is independent of trace
+    # length) — budget generously at 150MB to leave headroom without masking
+    # a real regression.
+    check(f"payload stays well under budget ({mb:.1f}MB)", mb < 150,
+          f"{mb:.1f}MB — delta encoding should scale ~linearly with frame count")
+    print(f"         {n} frames, {mb:.2f}MB, {dt:.2f}s on CPython "
+          f"{platform_version()} — Pyodide is ~3-5x slower, so budget on ~{dt * 4:.1f}s")
+
+    # materialize() must stay correct at this scale too, not just fast —
+    # spot-check refs resolve at a handful of points spanning the trace,
+    # including well past the first several hundred keyframes (one every
+    # KEYFRAME_EVERY=100 frames).
+    bad = 0
+    for i in (0, 1000, 50000, 100000, 199999, n - 1):
+        if i >= n:
+            continue
+        f = materialize(t, i)
+        refs = []
+        for e in f["stack"]:
+            walk_refs(e["locals"], refs)
+        for obj in f["heap"].values():
+            walk_refs(obj, refs)
+        bad += sum(1 for r in refs if r not in f["heap"])
+    check("no dangling refs at spot-checked frames across the full 200k range", bad == 0,
+          f"{bad} dangling")
+
+
 def platform_version():
     import platform as p
     return p.python_version()
@@ -441,6 +504,7 @@ def main():
     test_delta_invariants()
     test_errors_still_produce_a_trace()
     test_payload_budget()
+    test_very_large_trace()
 
     print()
     if FAILURES:

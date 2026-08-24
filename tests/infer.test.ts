@@ -10,9 +10,14 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { Trace } from '../src/types';
+import { isRef } from '../src/types';
 import { FrameReader } from '../src/engine/resolve';
 import { inferViews, viewsForFrame } from '../src/infer';
-import { arrayOrStringLikeObj } from '../src/infer/heuristics/shared';
+import { arrayOrStringLikeObj, gridLikeObj } from '../src/infer/heuristics/shared';
+import { detectGridHeaders } from '../src/infer/heuristics/grid';
+import { buildLinkedListGraph, walkChain } from '../src/infer/heuristics/linkedlist';
+import { buildTree, pointersIntoTree, type TNode } from '../src/infer/heuristics/tree';
+import { buildCallTree, calltreeConfidence } from '../src/infer/heuristics/calltree';
 
 const FIXTURES_DIR = fileURLToPath(new URL('./fixtures/', import.meta.url));
 
@@ -39,6 +44,22 @@ function analyze(name: string) {
   const reader = new FrameReader(trace);
   const result = inferViews(trace, reader);
   return { trace, reader, result };
+}
+
+/** Walk backward from the end to the last frame where `fn` is still the
+ *  active call — useful for inspecting a fully-populated structure just
+ *  before the function returns and its locals fall out of scope. */
+function lastFrameActiveIn(
+  trace: Trace,
+  reader: FrameReader,
+  fn: string,
+): { frame: ReturnType<FrameReader['at']>; top: ReturnType<FrameReader['at']>['stack'][number] } | null {
+  for (let i = trace.frames.length - 1; i >= 0; i--) {
+    const frame = reader.at(i);
+    const top = frame.stack.find((e) => e.fn === fn);
+    if (top) return { frame, top };
+  }
+  return null;
 }
 
 describe('binary_search.py', () => {
@@ -157,6 +178,74 @@ describe('two_sum.py — plain array with no pointers', () => {
   });
 });
 
+describe('lc_1143_lcs.py', () => {
+  const { result } = analyze('lc_1143_lcs');
+
+  it('has no directive warnings', () => {
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('picks up the dp grid directive at confidence 1 with row=i, col=j', () => {
+    const specs = viewsForFrame(result.views, 'lcs');
+    const grid = specs.find((s) => s.kind === 'grid' && s.varName === 'dp');
+    expect(grid).toBeTruthy();
+    if (grid?.kind !== 'grid') throw new Error('expected grid spec');
+    expect(grid.confidence).toBe(1);
+    expect(grid.rowVar).toBe('i');
+    expect(grid.colVar).toBe('j');
+  });
+
+  it('infers the same row=i, col=j binding heuristically, directive stripped', () => {
+    const { trace, reader } = analyze('lc_1143_lcs');
+    const stripped = trace.source
+      .split('\n')
+      .filter((l) => !l.trim().startsWith('# viz:'))
+      .join('\n');
+    const patched: Trace = { ...trace, source: stripped };
+    const result2 = inferViews(patched, reader);
+    const specs = viewsForFrame(result2.views, 'lcs');
+    const grid = specs.find((s) => s.kind === 'grid' && s.varName === 'dp');
+    expect(grid).toBeTruthy();
+    if (grid?.kind !== 'grid') throw new Error('expected grid spec');
+    expect(grid.rowVar).toBe('i');
+    expect(grid.colVar).toBe('j');
+    // Heuristic-only confidence should clear the render threshold but not
+    // claim directive-level certainty.
+    expect(grid.confidence).toBeGreaterThanOrEqual(0.5);
+    expect(grid.confidence).toBeLessThan(1);
+  });
+
+  it('detects row/col headers from the sibling strings a="abcde", b="ace"', () => {
+    const { trace, reader } = analyze('lc_1143_lcs');
+    // The very last frame of the whole trace is back at module scope (lcs
+    // already returned) — walk back to the last frame where lcs is still
+    // the active call, with dp fully filled in.
+    let top: ReturnType<typeof reader.at>['stack'][number] | undefined;
+    let last: ReturnType<typeof reader.at> | undefined;
+    for (let i = trace.frames.length - 1; i >= 0; i--) {
+      const f = reader.at(i);
+      const t = f.stack.find((e) => e.fn === 'lcs');
+      if (t) {
+        top = t;
+        last = f;
+        break;
+      }
+    }
+    expect(top).toBeTruthy();
+    if (!top || !last) throw new Error('lcs frame not found');
+    const dpVal = top.locals.dp;
+    if (!dpVal) throw new Error('dp not in scope');
+    const grid = gridLikeObj(last, reader, dpVal);
+    expect(grid).toBeTruthy();
+    if (!grid) throw new Error('dp did not resolve as a grid');
+    const headers = detectGridHeaders(grid, top.locals, last, reader);
+    // dp is (len(a)+1) x (len(b)+1) = 6x4; row 0 / col 0 are the empty-prefix
+    // base case, hence the leading placeholder.
+    expect(headers.row).toEqual(['·', 'a', 'b', 'c', 'd', 'e']);
+    expect(headers.col).toEqual(['·', 'a', 'c', 'e']);
+  });
+});
+
 describe('reverse_linked_list.py', () => {
   it('correctly infers vals (build()’s input list) as an array', () => {
     const { result } = analyze('reverse_linked_list');
@@ -240,5 +329,228 @@ describe('directive grammar', () => {
     const result = inferViews(patched, reader);
     const specs = viewsForFrame(result.views, 'two_sum');
     expect(specs.some((s) => s.kind === 'array' && s.varName === 'nums')).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------- M5 ----
+
+describe('reverse_linked_list.py — linkedlist heuristic + graph', () => {
+  it('infers head as a linkedlist with nextAttr="next", no directive needed', () => {
+    const { result } = analyze('reverse_linked_list');
+    const specs = viewsForFrame(result.views, 'reverse');
+    const ll = specs.find((s) => s.kind === 'linkedlist' && s.varName === 'head');
+    expect(ll).toBeTruthy();
+    if (ll?.kind !== 'linkedlist') throw new Error('expected linkedlist spec');
+    expect(ll.nextAttr).toBe('next');
+  });
+
+  it('walkChain reaches all 5 nodes from head before reverse() runs', () => {
+    const { trace, reader } = analyze('reverse_linked_list');
+    // First frame where reverse() is active and head is bound.
+    let frame: ReturnType<FrameReader['at']> | null = null;
+    let headVal;
+    for (let i = 0; i < trace.frames.length; i++) {
+      const f = reader.at(i);
+      const top = f.stack.find((e) => e.fn === 'reverse');
+      if (top?.locals.head) {
+        frame = f;
+        headVal = top.locals.head;
+        break;
+      }
+    }
+    expect(frame).toBeTruthy();
+    if (!frame || !headVal) throw new Error('reverse() frame not found');
+    const walk = walkChain(frame, reader, headVal, 'next');
+    expect(walk.nodes.length).toBe(5);
+    expect(walk.cycle).toBe(false);
+    expect(walk.truncated).toBe(false);
+  });
+
+  it(
+    'mid-reversal, the graph splits into two components: the reversed-so-far ' +
+      'chain (ending at prev) and the untouched remainder (starting at cur) — ' +
+      'walking from head alone would show only 1 node once head.next is cut',
+    () => {
+      const { trace, reader } = analyze('reverse_linked_list');
+      // Find a frame partway through the loop: prev and cur both bound to
+      // DIFFERENT nodes. (Requiring merely "both non-None" catches the
+      // transitional instant between `prev = cur` and `cur = nxt` where they
+      // briefly alias the same node — not the "well into the loop" state
+      // this test wants.)
+      let mid: { frame: ReturnType<FrameReader['at']>; top: NonNullable<ReturnType<typeof lastFrameActiveIn>>['top'] } | null = null;
+      for (let i = 0; i < trace.frames.length; i++) {
+        const f = reader.at(i);
+        const top = f.stack.find((e) => e.fn === 'reverse');
+        const prevV = top?.locals.prev;
+        const curV = top?.locals.cur;
+        if (top && prevV && curV && isRef(prevV) && isRef(curV) && prevV.r !== curV.r) {
+          mid = { frame: f, top };
+          break;
+        }
+      }
+      expect(mid).toBeTruthy();
+      if (!mid) throw new Error('mid-reversal frame not found');
+
+      const graph = buildLinkedListGraph(mid.frame, reader, mid.top.locals, 'next');
+      expect(graph.components.length).toBeGreaterThanOrEqual(2);
+
+      const totalNodes = graph.components.reduce((n, c) => n + c.order.length, 0);
+      // All 5 original nodes are still reachable in total, just split across
+      // components — nothing got lost by walking from head alone failing.
+      expect(totalNodes).toBe(5);
+
+      // prev and cur each land in a DIFFERENT component (one is the
+      // reversed-so-far prefix, the other the untouched remainder).
+      const headRef = (mid.top.locals.head as { r: number }).r;
+      const prevRef = (mid.top.locals.prev as { r: number }).r;
+      const curRef = (mid.top.locals.cur as { r: number }).r;
+      const componentOf = (ref: number) => graph.components.findIndex((c) => c.order.includes(ref));
+      expect(componentOf(prevRef)).not.toBe(componentOf(curRef));
+      // head is the original start node — its chain is now exactly [head],
+      // since head.next was rewired to point backward first.
+      expect(graph.components[componentOf(headRef)]!.order).toEqual([headRef]);
+    },
+  );
+
+  it('a cyclic list terminates instead of hanging, and is flagged as a cycle', () => {
+    // Build a tiny synthetic trace by hand rather than adding a new fixture —
+    // this is purely testing walkChain's cycle guard, not the tracer.
+    const { trace, reader } = analyze('reverse_linked_list');
+    const frame = reader.at(0);
+    const a = { r: 100 };
+    const b = { r: 101 };
+    const cyclicFrame = {
+      ...frame,
+      heap: {
+        ...frame.heap,
+        100: { id: 100, k: 'obj' as const, cls: 'N', attrs: { next: b } },
+        101: { id: 101, k: 'obj' as const, cls: 'N', attrs: { next: a } },
+      },
+    };
+    const walk = walkChain(cyclicFrame, reader, a, 'next');
+    expect(walk.cycle).toBe(true);
+    expect(walk.nodes.length).toBe(2);
+    void trace;
+  });
+});
+
+describe('tree_max_depth.py — tree heuristic + builder', () => {
+  it('infers node (max_depth\'s own parameter) as a tree at confidence 1', () => {
+    const { result } = analyze('tree_max_depth');
+    const specs = viewsForFrame(result.views, 'max_depth');
+    const t = specs.find((s) => s.kind === 'tree' && s.varName === 'node');
+    expect(t).toBeTruthy();
+    if (t?.kind !== 'tree') throw new Error('expected tree spec');
+    expect(t.confidence).toBe(1);
+    expect(t.childAttrs.slice().sort()).toEqual(['left', 'right']);
+  });
+
+  it('infers the same left/right binding heuristically, directive stripped', () => {
+    const { trace, reader } = analyze('tree_max_depth');
+    const stripped = trace.source.split('\n').filter((l) => !l.trim().startsWith('# viz:')).join('\n');
+    const result2 = inferViews({ ...trace, source: stripped }, reader);
+    const specs = viewsForFrame(result2.views, 'max_depth');
+    const t = specs.find((s) => s.kind === 'tree' && s.varName === 'node');
+    expect(t).toBeTruthy();
+    if (t?.kind !== 'tree') throw new Error('expected tree spec');
+    expect(t.childAttrs.slice().sort()).toEqual(['left', 'right']);
+    expect(t.confidence).toBeLessThan(1);
+  });
+
+  it('buildTree reconstructs the full 4-node tree (3 / 9, 20(15,7)) from root', () => {
+    const { trace, reader } = analyze('tree_max_depth');
+    // <module> scope still holds `root` for the whole run.
+    const found = lastFrameActiveIn(trace, reader, '<module>');
+    expect(found).toBeTruthy();
+    if (!found) throw new Error('<module> frame not found');
+    const rootVal = found.top.locals.root;
+    expect(rootVal).toBeTruthy();
+    if (!rootVal) throw new Error('root not in scope');
+    const tree = buildTree(found.frame, reader, rootVal, ['left', 'right'], 300);
+    expect(tree).toBeTruthy();
+    if (!tree) throw new Error('tree not built');
+
+    function values(n: TNode): number[] {
+      const v = n.obj.attrs.val;
+      const self = v && 'v' in v ? [v.v as number] : [];
+      return [...self, ...n.children.flatMap(values)];
+    }
+    expect(values(tree).sort((a, b) => a - b)).toEqual([3, 7, 9, 15, 20]);
+    expect(tree.children.length).toBe(2);
+  });
+
+  it('pointersIntoTree finds the recursive parameter mid-traversal', () => {
+    const { trace, reader } = analyze('tree_max_depth');
+    let hit: { frame: ReturnType<FrameReader['at']>; top: NonNullable<ReturnType<typeof lastFrameActiveIn>>['top'] } | null = null;
+    for (let i = 0; i < trace.frames.length; i++) {
+      const f = reader.at(i);
+      const top = f.stack.find((e) => e.fn === 'max_depth');
+      const nodeV = top?.locals.node;
+      if (top && nodeV && (isRef(nodeV) || nodeV.k !== 'none')) {
+        hit = { frame: f, top };
+        break;
+      }
+    }
+    expect(hit).toBeTruthy();
+    if (!hit) throw new Error('max_depth frame not found');
+    const nodeVal = hit.top.locals.node as { r: number };
+    const pointers = pointersIntoTree(hit.frame, reader, hit.top.locals, ['left', 'right']);
+    expect(pointers.get(nodeVal.r)).toContain('node');
+  });
+});
+
+describe('n_queens.py — calltree', () => {
+  it('has a calltree spec above threshold, matching max stack depth 8', () => {
+    const { trace, reader } = analyze('n_queens');
+    const tree = buildCallTree(trace);
+    expect(tree.maxDepth).toBe(8);
+    const conf = calltreeConfidence(tree.maxDepth);
+    expect(conf).toBeGreaterThanOrEqual(0.5);
+    void reader;
+  });
+
+  it('module is the sole root, and every other call has a real parent', () => {
+    const { trace } = analyze('n_queens');
+    const tree = buildCallTree(trace);
+    expect(tree.roots.length).toBe(1);
+    const rootNode = tree.nodes.get(tree.roots[0]!);
+    expect(rootNode?.fn).toBe('<module>');
+    for (const node of tree.nodes.values()) {
+      if (node.callId === tree.roots[0]) continue;
+      expect(node.parentCallId).not.toBeNull();
+      expect(tree.nodes.has(node.parentCallId!)).toBe(true);
+    }
+  });
+
+  it('54 distinct place() calls, each with a distinct callId (the id-recycling regression)', () => {
+    const { trace } = analyze('n_queens');
+    const tree = buildCallTree(trace);
+    const placeCalls = [...tree.nodes.values()].filter((n) => n.fn === 'place');
+    expect(placeCalls.length).toBe(54);
+    expect(new Set(placeCalls.map((n) => n.callId)).size).toBe(54);
+  });
+
+  it('every completed call has a returnFrame after its firstFrame', () => {
+    const { trace } = analyze('n_queens');
+    const tree = buildCallTree(trace);
+    for (const node of tree.nodes.values()) {
+      if (node.returnFrame !== null) {
+        expect(node.returnFrame).toBeGreaterThan(node.firstFrame);
+      }
+    }
+  });
+
+  it('growing: the set of visible calls only grows as index advances', () => {
+    const { trace } = analyze('n_queens');
+    const tree = buildCallTree(trace);
+    const visibleAt = (index: number) =>
+      new Set([...tree.nodes.values()].filter((n) => n.firstFrame <= index).map((n) => n.callId));
+
+    let prev = visibleAt(0);
+    for (let i = 1; i < trace.frames.length; i += 37) {
+      const cur = visibleAt(i);
+      for (const id of prev) expect(cur.has(id)).toBe(true); // nothing disappears
+      prev = cur;
+    }
   });
 });

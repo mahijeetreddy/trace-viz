@@ -118,20 +118,26 @@ export function Transport() {
   return (
     <div className="border-t border-hairline">
       <DensityStrip />
-      <div className="flex items-center gap-2 px-3 py-2">
-        <button onClick={() => setIndex(0)} title="Home" className="transport-btn">
+      {/* flex-wrap: at narrow (mobile) widths the fixed-width controls
+          (5 icon buttons + counter + fps stepper) don't fit alongside a
+          shrunk scrub bar without it — confirmed via a real overflow
+          measurement (scrollWidth > clientWidth) at a 390px viewport, not
+          just eyeballed. Wrapping the fps group to its own line fixes it
+          without hiding any control. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
+        <button onClick={() => setIndex(0)} title="First frame (Home)" className="transport-btn">
           ⏮
         </button>
-        <button onClick={() => step(-1)} title="←" className="transport-btn">
+        <button onClick={() => step(-1)} title="Step back (←)" className="transport-btn">
           ◀
         </button>
-        <button onClick={toggle} title="Space" className="transport-btn w-8">
+        <button onClick={toggle} title="Play / pause (Space)" className="transport-btn w-8">
           {playing ? '⏸' : '▶'}
         </button>
-        <button onClick={() => step(1)} title="→" className="transport-btn">
+        <button onClick={() => step(1)} title="Step forward (→)" className="transport-btn">
           ▶
         </button>
-        <button onClick={() => setIndex(n - 1)} title="End" className="transport-btn">
+        <button onClick={() => setIndex(n - 1)} title="Last frame (End)" className="transport-btn">
           ⏭
         </button>
 
@@ -141,19 +147,20 @@ export function Transport() {
           max={Math.max(0, n - 1)}
           value={index}
           onChange={(e) => setIndex(Number(e.target.value))}
-          className="mx-3 flex-1 accent-[color:var(--color-read)]"
+          title="Scrub"
+          className="mx-3 min-w-24 flex-1 accent-[color:var(--color-read)]"
         />
 
         <span className="tabular-nums text-muted">
           {n > 0 ? `${index + 1} / ${n}` : '0 / 0'}
         </span>
 
-        <div className="ml-3 flex items-center gap-1 text-muted">
-          <button onClick={() => setFps(fps / 1.5)} title=",">
+        <div className="ml-auto flex items-center gap-1 sm:ml-3">
+          <button onClick={() => setFps(fps / 1.5)} title="Slower (,)" className="transport-btn">
             −
           </button>
-          <span className="w-12 text-center tabular-nums">{fps.toFixed(1)}fps</span>
-          <button onClick={() => setFps(fps * 1.5)} title=".">
+          <span className="w-12 text-center tabular-nums text-muted">{fps.toFixed(1)}fps</span>
+          <button onClick={() => setFps(fps * 1.5)} title="Faster (.)" className="transport-btn">
             +
           </button>
         </div>

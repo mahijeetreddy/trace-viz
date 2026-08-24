@@ -9,26 +9,27 @@ import type { Frame } from '../types';
 import type { FrameReader } from '../engine/resolve';
 import type { ViewSpec } from '../infer/types';
 import { ArrayView } from './ArrayView';
+import { GridView } from './GridView';
+import { LinkedListView } from './LinkedListView';
+import { TreeView } from './TreeView';
 
 export function ViewRouter({
   specs,
-  fn,
   frame,
   prevFrame,
   reader,
 }: {
   specs: ViewSpec[];
-  fn: string;
   frame: Frame;
   prevFrame: Frame | null;
   reader: FrameReader;
 }) {
   if (specs.length === 0) {
-    return <div className="p-3 text-muted">no shaped variables detected in {fn}()</div>;
+    return null;
   }
 
   return (
-    <div className="flex h-full flex-col overflow-auto">
+    <>
       {specs.map((spec) => {
         switch (spec.kind) {
           case 'array':
@@ -36,24 +37,49 @@ export function ViewRouter({
               <ArrayView
                 key={spec.varName}
                 spec={spec}
-                fn={fn}
                 frame={frame}
                 prevFrame={prevFrame}
                 reader={reader}
               />
             );
-          // grid/linkedlist/tree/calltree land in M4/M5. inferViews() never
-          // emits them yet, so this is unreachable today — kept exhaustive so
-          // adding a heuristic without a matching case is a type error, not a
-          // silent no-render.
           case 'grid':
+            return (
+              <GridView
+                key={spec.varName}
+                spec={spec}
+                frame={frame}
+                prevFrame={prevFrame}
+                reader={reader}
+              />
+            );
           case 'linkedlist':
+            return (
+              <LinkedListView
+                key={spec.varName}
+                spec={spec}
+                frame={frame}
+                prevFrame={prevFrame}
+                reader={reader}
+              />
+            );
           case 'tree':
+            return (
+              <TreeView
+                key={spec.varName}
+                spec={spec}
+                frame={frame}
+                prevFrame={prevFrame}
+                reader={reader}
+              />
+            );
+          // calltree is whole-trace, not per-fn, and needs `index`/`onJump`
+          // rather than a single Frame — App.tsx renders CallTreeView
+          // directly rather than routing it through this per-fn switch.
           case 'calltree':
           case 'vars':
             return null;
         }
       })}
-    </div>
+    </>
   );
 }
