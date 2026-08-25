@@ -71,6 +71,8 @@ const theme = EditorView.theme(
     '.cm-current-line': {
       backgroundColor: 'color-mix(in srgb, var(--color-read) 16%, transparent)',
       borderLeft: '2px solid var(--color-read)',
+      transition:
+        'background-color var(--anim-step) var(--ease-standard), border-color var(--anim-step) var(--ease-standard)',
     },
     '.cm-driver-line': { opacity: '0.45' },
     '&.cm-focused': { outline: 'none' },

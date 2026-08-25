@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import type { Frame } from '../types';
 import { isRef } from '../types';
 import type { FrameReader } from '../engine/resolve';
+import { useTheme } from '../store/useTheme';
 import { arrayOrStringLikeObj, barLabel } from '../infer/heuristics/shared';
 import {
   computeArrayFrame,
@@ -121,7 +122,8 @@ function DomBars({
           style={{
             left: `${(windowRange.lo / n) * 100}%`,
             width: `${((windowRange.hi - windowRange.lo) / n) * 100}%`,
-            transition: 'left var(--anim-step), width var(--anim-step)',
+            transition:
+              'left var(--anim-step) var(--ease-standard), width var(--anim-step) var(--ease-standard)',
           }}
         />
       )}
@@ -135,7 +137,7 @@ function DomBars({
             <div
               key={i}
               title={`${spec.varName}[${i}] = ${barLabel(item)}`}
-              className={`min-w-0 flex-1 transition-[height,background-color] duration-[var(--anim-step)] ${barClass(role)}`}
+              className={`min-w-0 flex-1 transition-[height,background-color] duration-[var(--anim-step)] ease-[var(--ease-standard)] ${barClass(role)}`}
               style={{ height: `${Math.max(2, heightPct)}%` }}
             />
           );
@@ -160,6 +162,11 @@ function DomBars({
 
 function CanvasBars({ data }: { data: ArrayFrameData }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Canvas fillStyle can't see a `var(--color-*)` swap on its own the way a
+  // styled DOM element does — re-reading the live computed style and
+  // including the current theme name in the deps below is what makes
+  // switching themes repaint an already-drawn canvas immediately.
+  const theme = useTheme((s) => s.theme);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -172,7 +179,7 @@ function CanvasBars({ data }: { data: ArrayFrameData }) {
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawArrayFrame(ctx, data, width, CANVAS_H, readArrayCanvasColors());
-  }, [data]);
+  }, [data, theme]);
 
   return (
     <canvas

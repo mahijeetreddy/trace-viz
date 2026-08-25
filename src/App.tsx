@@ -11,10 +11,12 @@ import { ErrorPanel } from './ui/ErrorPanel';
 import { EmptyState } from './ui/EmptyState';
 import { ExamplePicker } from './ui/ExamplePicker';
 import { KeybindHelp } from './ui/KeybindHelp';
+import { ThemePicker } from './ui/ThemePicker';
 import { VarsPanel } from './views/VarsPanel';
 import { StdoutPanel } from './views/StdoutPanel';
 import { ViewRouter } from './views/ViewRouter';
 import { CallTreeView } from './views/CallTreeView';
+import { CallStackStrip } from './views/CallStackStrip';
 import { inferViews, parseDirectives, viewsForFrame, type InferResult, type ViewSpec } from './infer';
 import { buildShareUrl, currentHash, decodeSource } from './lib/shareUrl';
 import { canExportWebm, downloadBlob, exportArrayAsWebm, type ExportProgress } from './lib/exportVideo';
@@ -240,6 +242,7 @@ export default function App() {
   useKeybinds({ onRun: handleRun, onCancel: handleCancel, onHelp: () => setShowHelp((h) => !h) });
 
   const activeFn = frame?.stack[frame.stack.length - 1]?.fn ?? null;
+  const activeCallId = frame?.stack[frame.stack.length - 1]?.callId ?? null;
   const stageSpecs = useMemo(
     () => (inferred && activeFn ? viewsForFrame(inferred.views, activeFn) : []),
     [inferred, activeFn],
@@ -261,6 +264,7 @@ export default function App() {
               ? `python ${versions.py} · pyodide ${versions.pyodide}`
               : (phase ?? 'starting')}
           </span>
+          <ThemePicker />
           <button
             onClick={() => setShowHelp(true)}
             title="Keybinds (?)"
@@ -402,6 +406,7 @@ export default function App() {
                 <CallTreeView
                   tree={inferred.calltree.tree}
                   index={index}
+                  activeCallId={activeCallId}
                   onJump={(i) => useTrace.getState().setIndex(i)}
                 />
               )}
@@ -426,7 +431,10 @@ export default function App() {
 
         <section className="flex min-h-0 flex-col">
           {frame && reader ? (
-            <VarsPanel frame={frame} prevFrame={prevFrame} reader={reader} only={inferred?.only} />
+            <>
+              <VarsPanel frame={frame} prevFrame={prevFrame} reader={reader} only={inferred?.only} />
+              {trace && <CallStackStrip frame={frame} trace={trace} index={index} />}
+            </>
           ) : (
             <EmptyState>
               {editing ? 'paste a solution (or pick an example above) and hit run' : 'no frame'}

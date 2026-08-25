@@ -1,25 +1,92 @@
 @import 'tailwindcss';
 
 /**
- * Near-monochrome by design. The four semantic colors below are meant to be the
- * only saturated pixels on screen — when everything else is gray, the eye goes
- * exactly where it should. Adding a fifth accent devalues the other four.
+ * Near-monochrome by design, in every theme below. Each theme's four
+ * semantic colors are meant to be the only saturated pixels on screen —
+ * when everything else is gray, the eye goes exactly where it should.
+ * Adding a fifth accent devalues the other four.
+ *
+ * Two-layer variables: @theme (below) defines the design tokens Tailwind
+ * turns into utilities (bg-surface, text-ink, ...) — those never change.
+ * Each token points at a plain --t-* variable, and a theme is nothing more
+ * than a [data-theme] block redefining those — see the theme block near the
+ * bottom of this file. Switching themes is one attribute write on <html>;
+ * every existing utility class in every view already reads the swapped
+ * value, no component touches its own colors directly.
  */
 @theme {
   --font-mono: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
 
-  --color-surface: #0d0f12; /* page */
-  --color-panel: #14171c; /* raised panel */
-  --color-hairline: #232830; /* the only border you get */
-  --color-ink: #d6dae1; /* primary text */
-  --color-muted: #6b7280; /* labels, inactive */
+  --color-surface: var(--t-surface); /* page */
+  --color-panel: var(--t-panel); /* raised panel */
+  --color-hairline: var(--t-hairline); /* the only border you get */
+  --color-ink: var(--t-ink); /* primary text */
+  --color-muted: var(--t-muted); /* labels, inactive */
 
-  --color-read: #a78bfa; /* violet — being read/compared */
-  --color-write: #2dd4bf; /* teal   — just written/swapped */
-  --color-mark: #f59e0b; /* amber  — pointer markers */
-  --color-band: #a78bfa26; /* translucent violet — window range */
+  --color-read: var(--t-read); /* being read/compared */
+  --color-write: var(--t-write); /* just written/swapped */
+  --color-mark: var(--t-mark); /* pointer markers */
+  --color-band: var(--t-band); /* translucent — window range */
 
   --anim-step: 120ms;
+  /* A snappy decelerate curve — motion that settles rather than lingers.
+     Applied explicitly everywhere something animates, instead of leaving it
+     to whatever the browser's default `ease` happens to produce. */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Instrument — the original palette, default. Deliberately the most
+   restrained of the four: this is the "no distraction" option. */
+:root,
+[data-theme='instrument'] {
+  --t-surface: #0d0f12;
+  --t-panel: #14171c;
+  --t-hairline: #232830;
+  --t-ink: #d6dae1;
+  --t-muted: #6b7280;
+  --t-read: #a78bfa;
+  --t-write: #2dd4bf;
+  --t-mark: #f59e0b;
+  --t-band: #a78bfa26;
+}
+
+/* Tokyo Night — deep blue/purple, the highest-contrast of the four. */
+[data-theme='tokyo-night'] {
+  --t-surface: #1a1b26;
+  --t-panel: #202331;
+  --t-hairline: #2f3549;
+  --t-ink: #c0caf5;
+  --t-muted: #565f89;
+  --t-read: #bb9af7;
+  --t-write: #9ece6a;
+  --t-mark: #e0af68;
+  --t-band: #bb9af726;
+}
+
+/* Nord — arctic blue, the gentlest of the four. */
+[data-theme='nord'] {
+  --t-surface: #2e3440;
+  --t-panel: #3b4252;
+  --t-hairline: #4c566a;
+  --t-ink: #eceff4;
+  --t-muted: #7b88a1;
+  --t-read: #b48ead;
+  --t-write: #a3be8c;
+  --t-mark: #ebcb8b;
+  --t-band: #b48ead26;
+}
+
+/* Catppuccin Mocha — soft pastel. */
+[data-theme='catppuccin'] {
+  --t-surface: #1e1e2e;
+  --t-panel: #313244;
+  --t-hairline: #45475a;
+  --t-ink: #cdd6f4;
+  --t-muted: #6c7086;
+  --t-read: #cba6f7;
+  --t-write: #a6e3a1;
+  --t-mark: #f9e2af;
+  --t-band: #cba6f726;
 }
 
 :root {
@@ -42,12 +109,13 @@ body {
      horizontally as digit widths change. */
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
+  transition: background-color 200ms var(--ease-standard), color 200ms var(--ease-standard);
 }
 
 .transport-btn {
   color: var(--color-muted);
   padding: 0.125rem 0.375rem;
-  transition: color 120ms;
+  transition: color 120ms var(--ease-standard);
 }
 .transport-btn:hover {
   color: var(--color-ink);

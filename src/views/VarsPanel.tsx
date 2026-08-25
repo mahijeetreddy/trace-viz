@@ -114,7 +114,7 @@ export function VarsPanel({
   }
 
   return (
-    <div className="flex h-full flex-col overflow-auto">
+    <div className="flex min-h-0 flex-1 flex-col overflow-auto">
       <div className="border-b border-hairline px-3 py-1.5 text-muted">
         {top.fn}()
         <span className="ml-2 text-muted">#{top.callId}</span>
@@ -124,7 +124,7 @@ export function VarsPanel({
           {rows.map((r) => (
             <tr
               key={r.name}
-              className={`border-b border-hairline/50 align-top transition-colors duration-[var(--anim-step)] ${
+              className={`border-b border-hairline/50 align-top transition-colors duration-[var(--anim-step)] ease-[var(--ease-standard)] ${
                 r.changed ? 'bg-write/10' : ''
               }`}
             >
@@ -145,12 +145,6 @@ export function VarsPanel({
           )}
         </tbody>
       </table>
-
-      {frame.stack.length > 1 && (
-        <div className="mt-auto border-t border-hairline px-3 py-1.5 text-muted">
-          call stack: {frame.stack.map((e) => e.fn).join(' → ')}
-        </div>
-      )}
     </div>
   );
 }

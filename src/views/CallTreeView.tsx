@@ -27,10 +27,16 @@ type LiveNode = Omit<CallNode, 'children'> & { children: LiveNode[] };
 export function CallTreeView({
   tree,
   index,
+  activeCallId,
   onJump,
 }: {
   tree: CallTree;
   index: number;
+  /** The callId at the top of the current frame's stack — distinguishes the
+   *  one node that's *actually executing* right now from open ancestors
+   *  that are merely waiting on a child call to return. See CallStackStrip
+   *  for the companion widget this status split is shared with. */
+  activeCallId: number | null;
   onJump: (frameIndex: number) => void;
 }) {
   const built = useMemo(() => buildVisible(tree, index), [tree, index]);
@@ -82,7 +88,7 @@ export function CallTreeView({
           />
         ))}
         {nodes.map((n) => {
-          const status = statusOf(n.data, index);
+          const status = statusOf(n.data, index, activeCallId);
           return (
             <g
               key={n.data.callId}
@@ -92,15 +98,19 @@ export function CallTreeView({
             >
               <circle
                 r={RADIUS}
-                fill={status === 'active' ? 'var(--color-read)' : 'var(--color-panel)'}
+                fill={status === 'current' ? 'var(--color-read)' : 'var(--color-panel)'}
                 stroke={strokeFor(status)}
-                strokeWidth={status === 'active' ? 0 : 1.5}
+                strokeWidth={status === 'current' ? 0 : status === 'waiting' ? 2 : 1.5}
                 opacity={status === 'done' ? 0.45 : 1}
+                style={{
+                  transition:
+                    'fill var(--anim-step) var(--ease-standard), stroke var(--anim-step) var(--ease-standard), opacity var(--anim-step) var(--ease-standard)',
+                }}
               />
               <text
                 textAnchor="middle"
                 dominantBaseline="central"
-                fill={status === 'active' ? 'var(--color-surface)' : 'var(--color-ink)'}
+                fill={status === 'current' ? 'var(--color-surface)' : 'var(--color-ink)'}
                 fontSize={9}
                 opacity={status === 'done' ? 0.6 : 1}
               >
@@ -114,16 +124,22 @@ export function CallTreeView({
   );
 }
 
-type Status = 'future' | 'active' | 'done';
+type Status = 'future' | 'current' | 'waiting' | 'done';
 
-function statusOf(node: Pick<CallNode, 'firstFrame' | 'returnFrame'>, index: number): Status {
+function statusOf(
+  node: Pick<CallNode, 'callId' | 'firstFrame' | 'returnFrame'>,
+  index: number,
+  activeCallId: number | null,
+): Status {
   if (node.firstFrame > index) return 'future'; // shouldn't render, filtered earlier
   if (node.returnFrame !== null && node.returnFrame < index) return 'done';
-  return 'active';
+  return node.callId === activeCallId ? 'current' : 'waiting';
 }
 
 function strokeFor(status: Status): string {
-  return status === 'done' ? 'var(--color-hairline)' : 'var(--color-mark)';
+  if (status === 'done') return 'var(--color-hairline)';
+  if (status === 'waiting') return 'var(--color-ink)';
+  return 'var(--color-mark)';
 }
 
 function buildVisible(tree: CallTree, index: number): { root: LiveNode; count: number } | null {

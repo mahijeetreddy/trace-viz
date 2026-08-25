@@ -161,7 +161,7 @@ function RowCells({
           <div
             key={c}
             title={`[${r}][${c}] = ${barLabel(item)}`}
-            className={`flex h-[1.8em] items-center justify-center text-center leading-none transition-colors duration-[var(--anim-step)] ${
+            className={`flex h-[1.8em] items-center justify-center text-center leading-none transition-colors duration-[var(--anim-step)] ease-[var(--ease-standard)] ${
               changed ? 'bg-write text-surface' : ''
             } ${isActive ? 'outline outline-2 outline-read' : ''}`}
             style={!changed ? { backgroundColor: heatColor(lightness) } : undefined}
